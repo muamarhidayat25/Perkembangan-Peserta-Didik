@@ -116,6 +116,112 @@ textarea{width:100%;min-height:90px;margin-top:8px}
 @media(max-width:860px){aside{transform:translateX(-100%)}aside.open{transform:none}.menu{display:block}main{margin-left:0;padding-top:70px}.hero{grid-template-columns:1fr}.photo{order:-1;width:min(55%,200px)}.bar{justify-content:flex-start}}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01s!important;animation-iteration-count:1!important;transition:none!important}}
 </style>
+<script src="config.js"></script>
+<script>
+/* ===== Penghubung ke Supabase: data bersama, login guru, unduh file =====
+   Pengunjung = mode lihat saja. Guru masuk dengan email + kata sandi = bisa mengubah data. */
+(function () {
+  var C = window.KLASEMEN_CONFIG || {};
+  var URL_ = String(C.SUPABASE_URL || "").replace(/\/+$/, "");
+  var KEY = String(C.SUPABASE_KEY || "");
+  var OK = /^https?:\/\/\S+$/.test(URL_) && KEY.length > 20 && !/ISI|GANTI/i.test(URL_ + KEY);
+  var SK = "klasemen_sb_session";
+
+  function ses() { try { return JSON.parse(localStorage.getItem(SK) || "null"); } catch (e) { return null; } }
+  function setSes(s) { try { if (s) localStorage.setItem(SK, JSON.stringify(s)); else localStorage.removeItem(SK); } catch (e) {} }
+  function pack(j) { return { access_token: j.access_token, refresh_token: j.refresh_token, expires_at: Date.now() + (j.expires_in || 3600) * 1000, email: (j.user && j.user.email) || "" }; }
+
+  function banner(msg, bad) {
+    function put() {
+      var b = document.getElementById("kl-banner");
+      if (!b) { b = document.createElement("div"); b.id = "kl-banner";
+        b.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);top:10px;z-index:90;max-width:92vw;padding:8px 14px;border-radius:12px;font:600 12px system-ui,sans-serif;text-align:center;color:#fff;background:#B4233C;box-shadow:0 4px 18px #0006";
+        document.body.appendChild(b); }
+      b.textContent = msg;
+    }
+    if (document.body) put(); else document.addEventListener("DOMContentLoaded", put);
+  }
+
+  async function authCall(grant, body) {
+    var r = await fetch(URL_ + "/auth/v1/token?grant_type=" + grant, { method: "POST", headers: { apikey: KEY, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    var j = await r.json().catch(function () { return {}; });
+    if (!r.ok) { var e = new Error(j.error_description || j.msg || j.message || ("HTTP " + r.status)); e.status = r.status; throw e; }
+    return j;
+  }
+  async function token() {
+    var s = ses(); if (!s) return "";
+    if (s.expires_at - Date.now() > 60000) return s.access_token;
+    try { var n = pack(await authCall("refresh_token", { refresh_token: s.refresh_token })); n.email = n.email || s.email; setSes(n); return n.access_token; }
+    catch (e) { if (e.status && e.status < 500) setSes(null); return ""; }
+  }
+  function hdr(t, extra) {
+    var h = { apikey: KEY, "Content-Type": "application/json" };
+    if (t) h.Authorization = "Bearer " + t;
+    for (var k in extra) h[k] = extra[k];
+    return h;
+  }
+
+  var db = { doc: function (p) { return {
+    get: async function () {
+      var t = await token(), r;
+      try { r = await fetch(URL_ + "/rest/v1/docs?path=eq." + encodeURIComponent(p) + "&select=data", { headers: hdr(t) }); }
+      catch (e) { banner("Tidak bisa terhubung ke database. Periksa internet."); throw e; }
+      if (!r.ok) { banner("Database menolak membaca (kode " + r.status + "). Periksa pengaturan Supabase."); throw new Error("HTTP " + r.status); }
+      var a = await r.json();
+      return { exists: a.length > 0, data: function () { return a.length ? a[0].data : null; } };
+    },
+    set: async function (o) {
+      var t = await token();
+      if (!t) { var e1 = new Error("Belum masuk"); e1.status = 401; throw e1; }
+      var r = await fetch(URL_ + "/rest/v1/docs", { method: "POST", headers: hdr(t, { Prefer: "resolution=merge-duplicates,return=minimal" }), body: JSON.stringify({ path: p, data: o, updated_at: new Date().toISOString() }) });
+      if (!r.ok) { var e2 = new Error("HTTP " + r.status); e2.status = r.status; throw e2; }
+    }
+  }; } };
+
+  var user = { canEdit: async function () { return !!(await token()); } };
+  var downloads = { save: async function (o) {
+    var u = URL.createObjectURL(o.data), a = document.createElement("a");
+    a.href = u; a.download = o.filename; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(u); }, 5000);
+  } };
+
+  window.claude = { use: async function (n) { return n === "db" ? (OK ? db : null) : n === "user" ? user : n === "downloads" ? downloads : null; } };
+
+  function loginModal() {
+    var o = document.createElement("div");
+    o.style.cssText = "position:fixed;inset:0;z-index:100;background:#000a;display:flex;align-items:center;justify-content:center;padding:16px";
+    var I = "width:100%;box-sizing:border-box;margin:0 0 10px;padding:10px 12px;border-radius:10px;border:1px solid #ffffff33;background:#0B1220;color:#E8EEF9;font:600 15px system-ui,sans-serif";
+    var B = "padding:9px 16px;border-radius:10px;border:1px solid #ffffff33;background:#1E2D52;color:#E8EEF9;font:700 14px system-ui,sans-serif;cursor:pointer";
+    o.innerHTML = '<div style="background:#14223F;color:#E8EEF9;border:1px solid #ffffff33;border-radius:16px;padding:20px;width:min(360px,100%);font:600 14px system-ui,sans-serif">' +
+      '<div style="font-size:19px;font-weight:800;margin-bottom:12px">Masuk guru</div>' +
+      '<input id="kl-e" type="email" placeholder="Email" autocomplete="username" style="' + I + '">' +
+      '<input id="kl-p" type="password" placeholder="Kata sandi" autocomplete="current-password" style="' + I + '">' +
+      '<div id="kl-m" style="color:#FF8FA0;min-height:18px;font-size:13px;margin-bottom:8px"></div>' +
+      '<div style="display:flex;gap:8px;justify-content:flex-end"><button id="kl-x" style="' + B + '">Batal</button><button id="kl-ok" style="' + B + ';background:#FFC633;color:#0B1220">Masuk</button></div></div>';
+    document.body.appendChild(o);
+    var e = o.querySelector("#kl-e"), p = o.querySelector("#kl-p"), m = o.querySelector("#kl-m");
+    async function go() {
+      m.textContent = "Memeriksa…";
+      try { var j = await authCall("password", { email: e.value.trim(), password: p.value }); setSes(pack(j)); location.reload(); }
+      catch (err) { m.textContent = (err.status === 400 || err.status === 401 || err.status === 422) ? "Email atau kata sandi salah." : "Tidak bisa masuk: " + err.message; }
+    }
+    o.querySelector("#kl-ok").onclick = go;
+    o.querySelector("#kl-x").onclick = function () { o.remove(); };
+    p.onkeydown = function (ev) { if (ev.key === "Enter") go(); };
+    e.focus();
+  }
+
+  function addBtn() {
+    if (!OK) { banner("Belum tersambung ke database: isi config.js. Data sementara hanya tersimpan di perangkat ini."); return; }
+    var on = !!ses(), b = document.createElement("button");
+    b.textContent = on ? "🔓 Keluar guru" : "🔒 Masuk guru";
+    b.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:50;padding:8px 12px;border-radius:999px;border:1px solid #ffffff33;background:#14223Fcc;color:#E8EEF9;font:600 12px system-ui,sans-serif;cursor:pointer;backdrop-filter:blur(6px)";
+    b.onclick = function () { if (on) { setSes(null); location.reload(); } else loginModal(); };
+    document.body.appendChild(b);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", addBtn); else addBtn();
+})();
+</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 </head>
 <body>
