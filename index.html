@@ -166,7 +166,7 @@ textarea{width:100%;min-height:90px;margin-top:8px}
       var t = await token(), r;
       try { r = await fetch(URL_ + "/rest/v1/docs?path=eq." + encodeURIComponent(p) + "&select=data", { headers: hdr(t) }); }
       catch (e) { banner("Tidak bisa terhubung ke database. Periksa internet."); throw e; }
-      if (!r.ok) { banner("Database menolak membaca (kode " + r.status + "). Periksa pengaturan Supabase."); throw new Error("HTTP " + r.status); }
+      if (!r.ok) { var em = ""; try { em = (await r.clone().json()).message || ""; } catch (e0) {} banner("Database menolak membaca (kode " + r.status + ")" + (em ? ": " + em : ". Periksa pengaturan Supabase.")); throw new Error("HTTP " + r.status); }
       var a = await r.json();
       return { exists: a.length > 0, data: function () { return a.length ? a[0].data : null; } };
     },
@@ -187,28 +187,47 @@ textarea{width:100%;min-height:90px;margin-top:8px}
 
   window.claude = { use: async function (n) { return n === "db" ? (OK ? db : null) : n === "user" ? user : n === "downloads" ? downloads : null; } };
 
+  function remEmail() { try { return localStorage.getItem("klasemen_guru_email") || ""; } catch (e) { return ""; } }
   function loginModal() {
+    var fixed = String(C.GURU_EMAIL || "").trim() || remEmail(), need = !fixed;
+    var LEN = parseInt(C.PIN_LENGTH, 10) || 6;
     var o = document.createElement("div");
     o.style.cssText = "position:fixed;inset:0;z-index:100;background:#000a;display:flex;align-items:center;justify-content:center;padding:16px";
-    var I = "width:100%;box-sizing:border-box;margin:0 0 10px;padding:10px 12px;border-radius:10px;border:1px solid #ffffff33;background:#0B1220;color:#E8EEF9;font:600 15px system-ui,sans-serif";
-    var B = "padding:9px 16px;border-radius:10px;border:1px solid #ffffff33;background:#1E2D52;color:#E8EEF9;font:700 14px system-ui,sans-serif;cursor:pointer";
-    o.innerHTML = '<div style="background:#14223F;color:#E8EEF9;border:1px solid #ffffff33;border-radius:16px;padding:20px;width:min(360px,100%);font:600 14px system-ui,sans-serif">' +
-      '<div style="font-size:19px;font-weight:800;margin-bottom:12px">Masuk guru</div>' +
-      '<input id="kl-e" type="email" placeholder="Email" autocomplete="username" style="' + I + '">' +
-      '<input id="kl-p" type="password" placeholder="Kata sandi" autocomplete="current-password" style="' + I + '">' +
-      '<div id="kl-m" style="color:#FF8FA0;min-height:18px;font-size:13px;margin-bottom:8px"></div>' +
+    var I = "width:100%;box-sizing:border-box;margin:0 0 10px;padding:12px 14px;border-radius:12px;border:1px solid #ffffff33;background:#0B1220;color:#E8EEF9;font:700 16px system-ui,sans-serif";
+    var B = "padding:10px 18px;border-radius:12px;border:1px solid #ffffff33;background:#1E2D52;color:#E8EEF9;font:700 14px system-ui,sans-serif;cursor:pointer";
+    o.innerHTML = '<div style="background:#14223F;color:#E8EEF9;border:1px solid #ffffff33;border-radius:18px;padding:22px;width:min(340px,100%);font:600 14px system-ui,sans-serif">' +
+      '<div style="font-size:19px;font-weight:800;margin-bottom:4px">Masuk guru</div>' +
+      '<div style="color:#94A3B8;font-size:13px;margin-bottom:12px">' + (need ? "Pertama kali di perangkat ini: isi email, lalu PIN." : "Masukkan PIN.") + '</div>' +
+      (need ? '<input id="kl-e" type="email" placeholder="Email guru" autocomplete="username" style="' + I + '">' : '') +
+      '<input id="kl-p" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password" placeholder="PIN" style="' + I + ';text-align:center;letter-spacing:8px;font-size:22px">' +
+      '<div id="kl-m" style="color:#FF8FA0;min-height:18px;font-size:13px;margin-bottom:8px;text-align:center"></div>' +
       '<div style="display:flex;gap:8px;justify-content:flex-end"><button id="kl-x" style="' + B + '">Batal</button><button id="kl-ok" style="' + B + ';background:#FFC633;color:#0B1220">Masuk</button></div></div>';
     document.body.appendChild(o);
-    var e = o.querySelector("#kl-e"), p = o.querySelector("#kl-p"), m = o.querySelector("#kl-m");
+    var e = o.querySelector("#kl-e"), p = o.querySelector("#kl-p"), m = o.querySelector("#kl-m"), busy = false;
     async function go() {
-      m.textContent = "Memeriksa…";
-      try { var j = await authCall("password", { email: e.value.trim(), password: p.value }); setSes(pack(j)); location.reload(); }
-      catch (err) { m.textContent = (err.status === 400 || err.status === 401 || err.status === 422) ? "Email atau kata sandi salah." : "Tidak bisa masuk: " + err.message; }
+      if (busy) return;
+      var em = need ? e.value.trim() : fixed;
+      if (!em) { m.textContent = "Isi email dulu."; e.focus(); return; }
+      if (!p.value) { m.textContent = "Isi PIN dulu."; return; }
+      busy = true; m.textContent = "Memeriksa…";
+      try {
+        var j = await authCall("password", { email: em, password: p.value });
+        setSes(pack(j));
+        if (!String(C.GURU_EMAIL || "").trim()) { try { localStorage.setItem("klasemen_guru_email", em); } catch (e1) {} }
+        location.reload();
+      } catch (err) {
+        busy = false; p.value = "";
+        m.textContent = err.status === 429 ? "Terlalu banyak percobaan. Coba lagi beberapa menit." :
+          (err.status === 400 || err.status === 401 || err.status === 422) ? (need ? "Email atau PIN salah." : "PIN salah.") : "Tidak bisa masuk: " + err.message;
+        p.focus();
+      }
     }
+    p.oninput = function () { p.value = p.value.replace(/\D/g, ""); if (p.value.length >= LEN && (!need || e.value.trim())) go(); };
+    if (e) e.onkeydown = function (ev) { if (ev.key === "Enter") p.focus(); };
+    p.onkeydown = function (ev) { if (ev.key === "Enter") go(); };
     o.querySelector("#kl-ok").onclick = go;
     o.querySelector("#kl-x").onclick = function () { o.remove(); };
-    p.onkeydown = function (ev) { if (ev.key === "Enter") go(); };
-    e.focus();
+    (e || p).focus();
   }
 
   function addBtn() {
